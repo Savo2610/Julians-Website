@@ -1,11 +1,13 @@
 import { TOUCH } from '../core/device.js'
 import { post, lesen, schreiben, listeZeichnen, NAME_KEY, LISTEN } from '../menu/bestenliste.js'
+import { istFensterRekord, fensterMerken } from '../menu/fenster-rekord.js'
 
 // Die Bestenliste des Kabelsees – Gegenstueck zu worker/kabelsee.js, gebaut
 // wie die des Slaloms (menu/bestenliste.js):
 //
 // Am Steg holt das Spiel still eine Startmarke, nach der dritten Runde eine
-// Zielmarke. Nur bei einem neuen eigenen Rekord (in diesem Browser) und wenn
+// Zielmarke. Nur bei einem neuen eigenen Rekord der letzten 30 Tage (in
+// diesem Browser, menu/fenster-rekord.js) und wenn
 // beides geklappt hat, steht in der Auswertung „In die Bestenliste“. Gefragt
 // wird nie; wer nicht will, faehrt noch eine Session oder geht.
 // Anschauen geht immer (zeigen): auf veerka.mp/kabelsee/ aus dem Menue,
@@ -14,6 +16,7 @@ import { post, lesen, schreiben, listeZeichnen, NAME_KEY, LISTEN } from '../menu
 
 const API = '/api/kabelsee'
 const fmt = (n) => Math.round(n).toLocaleString('de-DE')
+const FENSTER_KEY = 'skiportfolio.kabelsee.fenster'
 
 export class KabelseeListe {
   constructor() {
@@ -29,14 +32,18 @@ export class KabelseeListe {
     this._lauf = post('start', {}, API).then((d) => d.lauf).catch(() => null)
   }
 
-  // Aus der Auswertung: e.score, e.record (siehe kabelsee/game/session.js).
+  // Aus der Auswertung: e.score (siehe kabelsee/game/session.js). Nicht
+  // e.record – das ist der Rekord fuer alle Zeit, die Liste zaehlt 30 Tage.
   async ziel(e) {
     const lauf = await this._lauf
     this._lauf = null
-    if (!lauf || !e.record || !(e.score > 0)) return
+    const punkte = Math.round(e.score)
+    const fenster = lesen(FENSTER_KEY, [])
+    if (!lauf || !(punkte > 0) || !istFensterRekord(fenster, punkte, (a, b) => a > b)) return
     try {
       const { ziel } = await post('ziel', { lauf }, API)
-      this._session = { punkte: Math.round(e.score), ziel }
+      schreiben(FENSTER_KEY, fensterMerken(fenster, punkte))
+      this._session = { punkte, ziel }
       this.onAngebot?.(true)
     } catch { /* ohne Marke kein Eintrag */ }
   }

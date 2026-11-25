@@ -1,11 +1,12 @@
 import { TOUCH } from '../core/device.js'
 import { MEDALS } from '../world/attractions/medaillen.js'
+import { istFensterRekord, fensterMerken } from './fenster-rekord.js'
 
 // Die Bestenliste des Slaloms – Gegenstueck zu worker/slalom.js.
 //
 // Ablauf: beim Durchfahren des Startbogens holt das Spiel still eine
 // Startmarke, im Ziel eine Zielmarke. Nur bei einer neuen eigenen
-// Bestzeit und wenn beides geklappt hat, steht
+// Bestzeit der letzten 30 Tage und wenn beides geklappt hat, steht
 // unter der Zeitnahme acht Sekunden lang „⏎ In die Bestenliste“. Wer nicht
 // will, faehrt einfach weiter – gefragt wird nie, eingetragen nur auf Enter.
 //
@@ -18,6 +19,7 @@ const API = '/api/slalom'
 // Kabelsee auch so.
 export const NAME_KEY = 'skiportfolio.slalom.name'
 const EIGENE_KEY = 'skiportfolio.slalom.eigene'
+const FENSTER_KEY = 'skiportfolio.slalom.fenster'
 const ANGEBOT_DAUER = 8
 
 export const lesen = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } }
@@ -171,12 +173,15 @@ export class Bestenliste {
   async ziel(run) {
     const lauf = await this._lauf
     this._lauf = null
-    // Angeboten wird nur eine neue eigene Bestzeit (in diesem Browser) –
-    // jede Zeit darf hinein, aber nach jedem Lauf zu fragen, waere laestig.
-    // Die Marke wird trotzdem nur dann geholt.
-    if (!lauf || !run.bestzeit) return
+    // Angeboten wird nur eine neue eigene Bestzeit der letzten 30 Tage (in
+    // diesem Browser) – jede Zeit darf hinein, aber nach jedem Lauf zu
+    // fragen, waere laestig. Nicht run.bestzeit: das ist der Rekord fuer
+    // alle Zeit, und die Liste vergisst nach 30 Tagen (fenster-rekord.js).
+    const fenster = lesen(FENSTER_KEY, [])
+    if (!lauf || !istFensterRekord(fenster, run.total, (a, b) => a < b)) return
     try {
       const { ziel } = await post('ziel', { lauf })
+      schreiben(FENSTER_KEY, fensterMerken(fenster, run.total))
       this._fahrt = { ...run, ziel }
       this._zeigeAngebot(true)
     } catch { /* ohne Marke kein Eintrag */ }

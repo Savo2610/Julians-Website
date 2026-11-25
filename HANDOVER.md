@@ -1124,9 +1124,13 @@ Zeilen bis Platz 20, beste Zeit je Name der letzten 30 Tage, eigene
 Einträge umrandet (`skiportfolio.slalom.eigene`), unten „Zum Slalom-Start“.
 
 Eintragen darf man **jede** Zeit, angeboten wird es aber nur bei einer
-**neuen eigenen Bestzeit** in diesem Browser (`lastRun.bestzeit`, der
-erste Lauf zählt immer). Ansage 27.09.; eine Fassung „nur unter 5 s“ war
-dazwischen kurz live.
+**neuen eigenen Bestzeit der letzten 30 Tage** in diesem Browser
+(`skiportfolio.slalom.fenster`, `menu/fenster-rekord.js`; der erste Lauf
+zählt immer). Ansage 27.09.; eine Fassung „nur unter 5 s“ war
+dazwischen kurz live. Bis 25.11. hing es am Rekord für alle Zeit
+(`lastRun.bestzeit`): wer nach 30 Tagen aus der Liste fiel und die alte
+Zeit nicht mehr schaffte, kam nie wieder hinein. Die Tafel zeigt weiter
+den Rekord für alle Zeit.
 
 Gegen Schummeln (bewusst nur „mühsam“, beweisen lässt sich im Browser
 nichts): Serveruhr zwischen den Marken muss zur Fahrzeit passen (−0,8 bis
@@ -1329,8 +1333,9 @@ am Steg, Zielmarke nach Runde drei; dazwischen mindestens **80 s** (drei
 Runden = 3 × 438 m bei 15 m/s = 88 s), höchstens 20 min, höchstens
 1 000 000 Punkte und **8 000 je Sekunde** (der Aufschlag am Ende macht
 höchstens das 2,5-Fache der Fahrt). Angebot nur
-bei neuem eigenen Rekord in diesem Browser (`kabelsee.rekord.3`, derselbe
-Schlüssel wie auf der eigenen Seite). Der Name ist derselbe wie am Slalom.
+bei neuem eigenen Rekord der letzten 30 Tage in diesem Browser
+(`skiportfolio.kabelsee.fenster`, wie am Slalom; `kabelsee.rekord.3` ist
+nur noch der Rekord für alle Zeit in der Auswertung). Der Name ist derselbe wie am Slalom.
 Reiter **Bestenliste** der Übersicht: Slalom, darunter Kabelsee mit „Zum
 Badesteg“; die eigene Seite /kabelsee/ hat sie im Menü (B).
 

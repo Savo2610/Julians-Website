@@ -155,9 +155,11 @@ export class KabelseeListe {
       this.statusEl.hidden = true
       this.form.hidden = true
       this.dialog.querySelector('#kb-titel').textContent = 'Eingetragen'
-      this.ergebnisEl.querySelector('.sb-platz').textContent = d.bestwert
-        ? `Platz ${d.platz} von ${d.fahrer} mit ${fmt(s.punkte)} Punkten.`
-        : `Deine frühere Session war besser – sie hält Platz ${d.platz} von ${d.fahrer}.`
+      this.ergebnisEl.querySelector('.sb-platz').textContent = d.platz == null
+        ? `Eingetragen mit ${fmt(s.punkte)} Punkten.`
+        : d.bestwert
+          ? `Platz ${d.platz} von ${d.fahrer} mit ${fmt(s.punkte)} Punkten.`
+          : `Deine frühere Session war besser – sie hält Platz ${d.platz} von ${d.fahrer}.`
       listeZeichnen(this.ergebnisEl.querySelector('.sb-liste'), d, { hervor: d.id, art: 'kabelsee' })
       this.ergebnisEl.hidden = false
       this.dialog.querySelector('.dialog-zu').focus()

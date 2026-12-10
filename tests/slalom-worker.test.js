@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { nameGlaetten, fahrtPruefen } from '../worker/slalom.js'
+import { nameGlaetten, fahrtPruefen, slalom } from '../worker/slalom.js'
+import { signieren, netz, adresse } from '../worker/marken.js'
 
 const sauber = { zeit: 4.21, fahrzeit: 4.21, verfehlt: 0, tore: [0.6, 1.8, 2.9, 3.9] }
 
@@ -30,4 +31,31 @@ test('Fahrten: moeglich, stimmig und zur Serveruhr passend', () => {
   assert.match(fahrtPruefen(sauber, 2500), /Uhr/)
   // 4,9 s gefahren und 4,21 gemeldet: knapp, aber zu viel.
   assert.match(fahrtPruefen(sauber, 4900), /Uhr/)
+})
+
+test('Slalom lehnt Kabelsee-Marken ab', async () => {
+  const env = { SLALOM_GEHEIM: 'test-geheim' }
+  const kStart = await signieren(env, { k: 'kabelsee', l: 'id1', t0: Date.now() })
+  const rZiel = await slalom(new Request('https://veerka.mp/api/slalom/ziel', {
+    method: 'POST', body: JSON.stringify({ lauf: kStart }),
+  }), env, '/api/slalom/ziel')
+  assert.equal(rZiel.status, 400)
+
+  const kZiel = await signieren(env, { k: 'kabelsee', l: 'id2', t0: Date.now() - 4200, t1: Date.now() })
+  const rEin = await slalom(new Request('https://veerka.mp/api/slalom/eintragen', {
+    method: 'POST', body: JSON.stringify({ ziel: kZiel, name: 'Test', ...sauber }),
+  }), env, '/api/slalom/eintragen')
+  assert.equal(rEin.status, 400)
+})
+
+test('IPv6 wird in adresse() auf /64 vereinheitlicht', async () => {
+  assert.equal(netz('203.0.113.5'), '203.0.113.5')
+  assert.equal(netz('::ffff:203.0.113.5'), '203.0.113.5')
+  assert.equal(netz('2001:db8:abcd:1::1'), '2001:0db8:abcd:0001::/64')
+  assert.equal(netz('2001:db8:abcd:1::cafe'), '2001:0db8:abcd:0001::/64')
+  const a1 = await adresse(new Request('https://veerka.mp/', { headers: { 'cf-connecting-ip': '2001:db8:abcd:1::1' } }), 'slalom')
+  const a2 = await adresse(new Request('https://veerka.mp/', { headers: { 'cf-connecting-ip': '2001:db8:abcd:1::9999' } }), 'slalom')
+  const a3 = await adresse(new Request('https://veerka.mp/', { headers: { 'cf-connecting-ip': '2001:db8:abcd:2::1' } }), 'slalom')
+  assert.equal(a1, a2)
+  assert.notEqual(a1, a3)
 })

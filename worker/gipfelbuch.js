@@ -64,6 +64,8 @@ async function versuche(env) {
 
 async function anmelden(request, env) {
   if (!env.GIPFELBUCH_OTP || !env.GIPFELBUCH_SITZUNG) return fehler('Anmelden ist hier nicht eingerichtet', 503)
+  const origin = request.headers.get('origin')
+  if (origin && origin !== new URL(request.url).origin) return fehler('Nicht erlaubt', 403)
   const body = await request.json().catch(() => null)
   const db = await versuche(env)
   const jetzt = Date.now()
@@ -100,18 +102,25 @@ export async function istJulian(request, env) {
 
 async function verwalten(request, env, pfad) {
   if (!(await istJulian(request, env))) return fehler('Nicht angemeldet', 401)
-  if (pfad === '/api/gipfelbuch/offen' && request.method === 'GET') {
+  if (pfad === '/api/gipfelbuch/offen') {
+    if (request.method !== 'GET') return fehler('Methode nicht erlaubt', 405)
     const { results } = await env.DB.prepare(
       'SELECT id, name, text, erstellt FROM gipfelbuch WHERE frei = 0 ORDER BY erstellt DESC LIMIT 100',
     ).all()
     return json({ eintraege: results.map(oeffentlich) })
   }
-  if (request.method !== 'POST') return fehler('Nicht gefunden', 404)
+  if (request.method !== 'POST') return fehler('Methode nicht erlaubt', 405)
+  if (request.headers.get('origin') !== new URL(request.url).origin) return fehler('Nicht erlaubt', 403)
   const id = Number((await request.json().catch(() => null))?.id)
   if (!Number.isInteger(id) || id < 1) return fehler('Welcher Eintrag?')
-  const r = pfad === '/api/gipfelbuch/freigeben'
-    ? await env.DB.prepare('UPDATE gipfelbuch SET frei = 1 WHERE id = ?1').bind(id).run()
-    : await env.DB.prepare('DELETE FROM gipfelbuch WHERE id = ?1').bind(id).run()
+  let r
+  if (pfad === '/api/gipfelbuch/freigeben') {
+    r = await env.DB.prepare('UPDATE gipfelbuch SET frei = 1 WHERE id = ?1').bind(id).run()
+  } else if (pfad === '/api/gipfelbuch/loeschen') {
+    r = await env.DB.prepare('DELETE FROM gipfelbuch WHERE id = ?1').bind(id).run()
+  } else {
+    return fehler('Nicht gefunden', 404)
+  }
   if (!r.meta.changes) return fehler('Den Eintrag gibt es nicht mehr', 404)
   return json({ ok: true, id })
 }
@@ -144,6 +153,7 @@ export async function gipfelbuch(request, env, pfad) {
 
   if (pfad === '/api/gipfelbuch/anmelden' && request.method === 'POST') return anmelden(request, env)
   if (pfad === '/api/gipfelbuch/abmelden' && request.method === 'POST') {
+    if (request.headers.get('origin') !== new URL(request.url).origin) return fehler('Nicht erlaubt', 403)
     return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/api/gipfelbuch; Max-Age=0; HttpOnly; Secure; SameSite=Strict` })
   }
   if (['/api/gipfelbuch/offen', '/api/gipfelbuch/freigeben', '/api/gipfelbuch/loeschen'].includes(pfad)) {

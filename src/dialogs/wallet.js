@@ -319,7 +319,7 @@ const CHIPS = {
 };
 
 const zahl = (wert, stellen) =>
-  wert.toLocaleString('de-DE', { maximumFractionDigits: stellen });
+  wert.toLocaleString('de-DE', { maximumFractionDigits: stellen, useGrouping: false });
 
 function eingabeLesen() {
   // Deutsche Tastaturen liefern gern ein Komma.

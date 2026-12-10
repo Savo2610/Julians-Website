@@ -34,14 +34,23 @@ export async function code(geheim, schritt) {
   return String(zahl).padStart(6, '0')
 }
 
+// Vergleich in konstanter Zeit, damit kein Zeitunterschied Ziffern verraet.
+function gleich(a, b) {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
 // Gibt den Zeitschritt zurueck, zu dem der Code passt, sonst null. Ein
 // Schritt davor und danach gilt mit: zwischen Ablesen am Telefon und
 // Ankommen im Worker vergehen leicht ein paar Sekunden ueber die Grenze.
 export async function pruefeCode(geheim, eingabe, jetzt = Date.now()) {
   if (typeof eingabe !== 'string' || !/^\d{6}$/.test(eingabe)) return null
   const t = Math.floor(jetzt / 1000 / SCHRITT)
+  let treffer = null
   for (const s of [t, t - 1, t + 1]) {
-    if (await code(geheim, s) === eingabe) return s
+    if (gleich(await code(geheim, s), eingabe) && treffer === null) treffer = s
   }
-  return null
+  return treffer
 }

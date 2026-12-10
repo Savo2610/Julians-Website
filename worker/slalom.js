@@ -88,14 +88,14 @@ export async function slalom(request, env, pfad) {
 
   if (pfad === '/api/slalom/ziel') {
     const start = await pruefen(env, body.lauf)
-    if (!start?.l || start.t1) return fehler('Startmarke ungültig')
+    if (!start?.l || start.t1 || start.k) return fehler('Startmarke ungültig')
     if (Date.now() - start.t0 > 5 * 60 * 1000) return fehler('Startmarke abgelaufen')
     return json({ ziel: await signieren(env, { l: start.l, t0: start.t0, t1: Date.now() }) })
   }
 
   if (pfad === '/api/slalom/eintragen') {
     const ziel = await pruefen(env, body.ziel)
-    if (!ziel?.l || !ziel.t1) return fehler('Zielmarke ungültig')
+    if (!ziel?.l || !ziel.t1 || ziel.k) return fehler('Zielmarke ungültig')
     if (Date.now() - ziel.t1 > MARKE_GILT) return fehler('Zu lange gewartet – einfach nochmal fahren')
     const n = nameGlaetten(body.name)
     if (!n) return fehler('Name: 2–16 Zeichen, Buchstaben und Ziffern')
@@ -129,7 +129,8 @@ export async function slalom(request, env, pfad) {
     }
 
     const { liste, fahrten } = await rangliste(env)
-    const platz = liste.findIndex((f) => f.schluessel === n.schluessel) + 1
+    const idx = liste.findIndex((f) => f.schluessel === n.schluessel)
+    const platz = idx >= 0 ? idx + 1 : null
     return json({
       id, platz, name: n.name,
       bestzeit: vorher === null || fahrt.zeit < vorher,

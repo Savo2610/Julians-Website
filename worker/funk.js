@@ -7,9 +7,10 @@
 import { json, fehler } from './antwort.js'
 
 const FUNK = 'https://funk.veerka.mp'
-// So sehen die Schluessel dort aus: 2026/09/26/vh58tleJ-team2.jpg. Alles
-// andere (Punkte am Anfang, Schraegstriche im Namen) kommt nicht durch.
-const SCHLUESSEL = /^\d{4}\/\d{2}\/\d{2}\/[\w-]{4,}-[\w.\- ()]{1,200}$/
+// So sehen die Schluessel dort aus: 2026/09/26/vh58tleJ-team2.jpg – auch mit
+// Umlauten im Dateinamen. Schraegstriche, Backslashes, „..“ und Steuerzeichen
+// (auch unsichtbare Unicode-Zeichen) kommen nicht durch.
+const SCHLUESSEL = /^\d{4}\/\d{2}\/\d{2}\/[\w-]{4,}-[^/\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,200}$/u
 
 export const funkSchluessel = (key) => typeof key === 'string' && SCHLUESSEL.test(key) && !key.includes('..')
 

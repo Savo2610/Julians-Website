@@ -10,7 +10,7 @@
 //   Ticket liegen im localStorage, und der gilt je Adresse: ohne Umleitung
 //   finge man auf www wieder bei null an.
 
-import { fehler } from './antwort.js'
+import { fehler, SICHERHEIT } from './antwort.js'
 import { slalom } from './slalom.js'
 import { kabelsee } from './kabelsee.js'
 import { funk } from './funk.js'
@@ -46,5 +46,6 @@ async function startseite(request, env, url) {
   const r = await env.ASSETS.fetch(request)
   const antwort = new Response(r.body, r)
   antwort.headers.set('cache-control', 'no-cache')
+  for (const [k, v] of Object.entries(SICHERHEIT)) antwort.headers.set(k, v)
   return antwort
 }

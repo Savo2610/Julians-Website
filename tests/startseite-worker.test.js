@@ -12,12 +12,21 @@ test('www.veerka.mp leitet mit Pfad und Anhang auf veerka.mp um', async () => {
   const r = await worker.fetch(new Request('https://www.veerka.mp/?touch'), env)
   assert.equal(r.status, 301)
   assert.equal(r.headers.get('location'), 'https://veerka.mp/?touch')
+
+  const k = await worker.fetch(new Request('https://www.veerka.mp/kabelsee/'), env)
+  assert.equal(k.status, 301)
+  assert.equal(k.headers.get('location'), 'https://veerka.mp/kabelsee/')
 })
 
-test('Startseite kommt frisch, sonst zeigt sie nach einem Update ins Leere', async () => {
-  const r = await worker.fetch(new Request('https://veerka.mp/'), env)
-  assert.equal(r.status, 200)
-  assert.equal(r.headers.get('cache-control'), 'no-cache')
+test('Startseite und Kabelsee kommen frisch und mit Sicherheitskoepfen', async () => {
+  for (const pfad of ['/', '/kabelsee/']) {
+    const r = await worker.fetch(new Request(`https://veerka.mp${pfad}`), env)
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get('cache-control'), 'no-cache')
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(r.headers.get('x-frame-options'), 'DENY')
+    assert.equal(r.headers.get('referrer-policy'), 'strict-origin-when-cross-origin')
+  }
 })
 
 test('API wird nie umgeleitet, auch nicht auf www', async () => {

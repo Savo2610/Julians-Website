@@ -290,9 +290,11 @@ export class Bestenliste {
       this.statusEl.hidden = true
       this.form.hidden = true
       this.dialog.querySelector('#sb-titel').textContent = 'Eingetragen'
-      this.ergebnisEl.querySelector('.sb-platz').textContent = d.bestzeit
-        ? `Platz ${d.platz} von ${d.fahrer} mit ${zeitText(f.total)} s.`
-        : `Deine frühere Zeit war besser – sie hält Platz ${d.platz} von ${d.fahrer}.`
+      this.ergebnisEl.querySelector('.sb-platz').textContent = d.platz == null
+        ? `Eingetragen mit ${zeitText(f.total)} s.`
+        : d.bestzeit
+          ? `Platz ${d.platz} von ${d.fahrer} mit ${zeitText(f.total)} s.`
+          : `Deine frühere Zeit war besser – sie hält Platz ${d.platz} von ${d.fahrer}.`
       listeZeichnen(this.ergebnisEl.querySelector('.sb-liste'), d, { hervor: d.id })
       this.ergebnisEl.hidden = false
       this.dialog.querySelector('.dialog-zu').focus()

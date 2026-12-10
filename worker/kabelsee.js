@@ -103,7 +103,8 @@ export async function kabelsee(request, env, pfad) {
     }
 
     const { liste, sessions } = await rangliste(env)
-    const platz = liste.findIndex((f) => f.schluessel === n.schluessel) + 1
+    const idx = liste.findIndex((f) => f.schluessel === n.schluessel)
+    const platz = idx >= 0 ? idx + 1 : null
     return json({
       id, platz, name: n.name,
       bestwert: vorher === null || session.punkte > vorher,

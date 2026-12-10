@@ -93,6 +93,26 @@ test('Gipfelbuch: Anmelden mit Code, einmal je Code, Sitzung im Cookie', async (
   assert.equal(await istJulian(new Request('https://veerka.mp/', { headers: { cookie } }), { ...env, GIPFELBUCH_SITZUNG: 'anders' }), false)
   const offen = await gipfelbuch(new Request('https://veerka.mp/api/gipfelbuch/offen'), env, '/api/gipfelbuch/offen')
   assert.equal(offen.status, 401, 'ohne Cookie nichts zu lesen')
+
+  const postOffen = await gipfelbuch(new Request('https://veerka.mp/api/gipfelbuch/offen', {
+    method: 'POST', headers: { cookie, origin: 'https://veerka.mp' }, body: JSON.stringify({ id: 1 }),
+  }), env, '/api/gipfelbuch/offen')
+  assert.equal(postOffen.status, 405, 'POST auf /offen darf nicht loeschen')
+
+  const fremdOrigin = await gipfelbuch(new Request('https://veerka.mp/api/gipfelbuch/loeschen', {
+    method: 'POST', headers: { cookie, origin: 'https://boese.example' }, body: JSON.stringify({ id: 1 }),
+  }), env, '/api/gipfelbuch/loeschen')
+  assert.equal(fremdOrigin.status, 403, 'fremder Origin auf Admin-POST abgelehnt')
+
+  const ohneOrigin = await gipfelbuch(new Request('https://veerka.mp/api/gipfelbuch/freigeben', {
+    method: 'POST', headers: { cookie }, body: JSON.stringify({ id: 1 }),
+  }), env, '/api/gipfelbuch/freigeben')
+  assert.equal(ohneOrigin.status, 403, 'fehlender Origin auf Admin-POST abgelehnt')
+
+  const eigenOrigin = await gipfelbuch(new Request('https://veerka.mp/api/gipfelbuch/freigeben', {
+    method: 'POST', headers: { cookie, origin: 'https://veerka.mp' }, body: JSON.stringify({ id: 1 }),
+  }), env, '/api/gipfelbuch/freigeben')
+  assert.equal(eigenOrigin.status, 200, 'gleicher Origin auf Admin-POST erlaubt')
 })
 
 test('Gipfelbuch: nach zwanzig Fehlversuchen am Tag ist zu', async () => {

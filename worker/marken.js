@@ -68,11 +68,27 @@ export function nameGlaetten(roh) {
   return { name, schluessel: ohneLuecken }
 }
 
+// Das Netz hinter einer Adresse fuer die Tagesgrenze. Bei IPv4 bleibt die
+// Adresse unveraendert; bei IPv6 wird auf das /64 gekuerzt, damit ein
+// Anschluss mit 2^64 Adressen nicht ebenso viele Tageskontingente bekommt.
+export function netz(ip) {
+  if (!ip.includes(':')) return ip
+
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)
+  if (v4) return v4[1]
+
+  const [vorn, hinten] = ip.toLowerCase().split('::')
+  const a = vorn ? vorn.split(':') : []
+  const b = hinten ? hinten.split(':') : []
+  const gruppen = hinten === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b]
+  return gruppen.slice(0, 4).map((g) => g.padStart(4, '0')).join(':') + '::/64'
+}
+
 // Gehashte Adresse, nur fuer die Tagesgrenze. Je Liste ein eigenes Salz
 // ('slalom', 'kabelsee'): so bleiben die Zaehler getrennt, und die Hashes
 // der alten Slalom-Eintraege stimmen weiter.
 export async function adresse(request, liste) {
-  const ip = request.headers.get('cf-connecting-ip') ?? 'lokal'
+  const ip = netz(request.headers.get('cf-connecting-ip') ?? 'lokal')
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${liste}:${ip}`))
   return b64(h).slice(0, 22)
 }

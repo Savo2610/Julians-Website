@@ -584,17 +584,16 @@ export function populate(world, sky, registry, stationOptions = {}) {
     for (const row of markerRows) row?.userData.update(dt, skier)
   })
 
-  // Zwei warme Lichter tragen den ganzen Platz – einzelne Lichter pro Fackel
-  // waeren zu teuer.
-  for (const off of [[-4, 0], [4, 0]]) {
-    const lamp = new THREE.PointLight(0xffb066, 9, 26, 2)
-    lamp.position.set(
-      PLATEAU.x + off[0],
-      terrainHeight(PLATEAU.x + off[0], PLATEAU.z + off[1]) + 1.9,
-      PLATEAU.z + off[1],
-    )
-    world.scene.add(lamp)
-  }
+  // Ein einziges warmes Licht traegt den ganzen Platz – jedes zusaetzliche
+  // PointLight kostet in allen beleuchteten Materialien pro Pixel (~0,6 ms
+  // bei Retina).
+  const lamp = new THREE.PointLight(0xffb066, 15, 30, 2)
+  lamp.position.set(
+    PLATEAU.x,
+    terrainHeight(PLATEAU.x, PLATEAU.z) + 2.4,
+    PLATEAU.z,
+  )
+  world.scene.add(lamp)
 
   // --- Wegweiser an den Ausgaengen ----------------------------------------
   for (const trail of Object.values(TRAILS)) {

@@ -2,6 +2,20 @@ import * as THREE from 'three'
 import { COLORS } from '../config.js'
 import { terrainHeight } from './heightfield.js'
 import { WAKE_BOX } from './wake.js'
+import { makeRng } from '../../core/rng.js'
+
+const WATER_NOISE = 256
+function waterNoiseTexture() {
+  const rng = makeRng(9001)
+  const data = new Uint8Array(WATER_NOISE * WATER_NOISE)
+  for (let i = 0; i < data.length; i++) data[i] = Math.floor(rng() * 256)
+  const t = new THREE.DataTexture(data, WATER_NOISE, WATER_NOISE, THREE.RedFormat, THREE.UnsignedByteType)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.magFilter = t.minFilter = THREE.LinearFilter
+  t.generateMipmaps = false
+  t.needsUpdate = true
+  return t
+}
 
 // Der See. Eine flache Scheibe auf y = 0 mit eigenem Shader: Farbe aus der
 // Wassertiefe (flach tuerkis, tief petrol), gekraeuselte Oberflaeche aus zwei
@@ -54,13 +68,13 @@ const frag = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
   uniform vec4 uShadow;     // x, z, Radius, Staerke
+  uniform sampler2D uWaterNoise;
 
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  // Rauschtextur statt 52 sin()-Hash-Aufrufen je Wasserpixel.
   float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    return texture2D(uWaterNoise, (i + f + 0.5) / ${WATER_NOISE}.0).r;
   }
   // Kraeuselung: zwei Lagen, die gegeneinander ziehen.
   float ripple(vec2 p) {
@@ -158,6 +172,7 @@ export function createWater(scene, { wake, sky }) {
       uFogColor: { value: new THREE.Color(COLORS.fog) },
       uFogDensity: { value: scene.fog ? scene.fog.density : 0 },
       uShadow: { value: new THREE.Vector4(0, 0, 1, 0) },
+      uWaterNoise: { value: waterNoiseTexture() },
     },
   })
   const mesh = new THREE.Mesh(geo, material)

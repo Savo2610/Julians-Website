@@ -210,6 +210,7 @@ export function createBackdrop(scene, sky) {
       uSun: uniforms.uSun,
       uSunDir: uniforms.uSunDir,
       uTime: uniforms.uTime,
+      uSkyNoise: uniforms.uSkyNoise,
       uKuppel: { value: sky.dome.position },
       uKuppelRadius: { value: sky.dome.geometry.parameters.radius },
       uDunstWeite: { value: DUNST_WEITE },
@@ -220,7 +221,10 @@ export function createBackdrop(scene, sky) {
   group.name = 'backdrop'
   for (const geo of teile) {
     const mesh = new THREE.Mesh(geo, material)
-    mesh.renderOrder = -1
+    // Nach dem opaken Gelaende (0) und knapp vor der Himmelskuppel (10):
+    // Early-Z verwirft verdeckte Bergpixel, statt vor dem Gelaende den
+    // Himmels-Shader zu rechnen.
+    mesh.renderOrder = 9
     group.add(mesh)
   }
   scene.add(group)

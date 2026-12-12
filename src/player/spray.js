@@ -62,7 +62,9 @@ export class Spray {
 
     this.points = new THREE.Points(geo, this.material)
     this.points.frustumCulled = false
+    this.points.visible = false
     this.geometry = geo
+    this._active = false
   }
 
   emit(x, y, z, vx, vy, vz, size, life = 1) {
@@ -76,12 +78,16 @@ export class Spray {
     this.velocities[i * 3 + 2] = vz
     this.life[i] = life
     this.sizes[i] = size
+    this._active = true
+    this.points.visible = true
   }
 
   update(dt) {
+    if (!this._active) return
     const p = this.positions
     const v = this.velocities
     const l = this.life
+    let alive = 0
     for (let i = 0; i < this.max; i++) {
       if (l[i] <= 0) continue
       l[i] -= dt * 0.85
@@ -90,6 +96,7 @@ export class Spray {
         this.sizes[i] = 0
         continue
       }
+      alive++
       const i3 = i * 3
       // Auftrieb, dann sinken: Schneestaub haengt kurz in der Luft.
       v[i3 + 1] += (1.4 * l[i] - 2.4) * dt
@@ -102,5 +109,9 @@ export class Spray {
     this.geometry.getAttribute('position').needsUpdate = true
     this.geometry.getAttribute('aLife').needsUpdate = true
     this.geometry.getAttribute('aSize').needsUpdate = true
+    if (alive === 0) {
+      this._active = false
+      this.points.visible = false
+    }
   }
 }

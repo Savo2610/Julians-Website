@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { assemble, vertexColorMaterial } from '../../core/geometry.js'
 import { terrainHeight } from '../heightfield.js'
 import { createAnzeigetafel, TAFEL_SCHRIFT } from '../props/anzeigetafel.js'
+import { createHalo } from '../props/screens.js'
 
 // Die Radarfalle auf der freien Abfahrt: zwei Pfosten links und rechts der
 // Bahn, auf dem rechten eine kleine Kamera, auf dem linken ihr Reflektor –
@@ -112,11 +113,16 @@ export class SpeedCheck {
     this.world.scene.add(refMesh)
     this.world.addCollider(refX, refZ, 0.32)
 
-    // Ein kleines Blitzlicht, das beim Durchfahren angeht.
-    const flash = new THREE.PointLight(0xbfe6ff, 0, 9, 2)
+    // Ein Blitzlicht als additive Scheibe statt eines PointLight: das
+    // PointLight stand 99,9 % der Zeit auf Intensitaet 0 und kostete dennoch
+    // in jedem beleuchteten Material einen eigenen Lichtdurchlauf pro Pixel.
+    const flash = createHalo(0xbfe6ff, 3.6)
     flash.position.set(camX, terrainHeight(camX, camZ) + 2.4, camZ)
+    flash.rotation.set(-0.63, Math.PI * 0.25, 0)
+    flash.visible = false
     this.world.scene.add(flash)
     this.flash = flash
+    this._flashLevel = 0
   }
 
   // Das Display steht ein Stueck unterhalb der Linie am Rand: man faehrt
@@ -180,8 +186,10 @@ export class SpeedCheck {
       this._hold -= dt
       if (this._hold <= 0) this.hud.classList.remove('visible')
     }
-    if (this.flash.intensity > 0) {
-      this.flash.intensity = Math.max(0, this.flash.intensity - dt * 24)
+    if (this._flashLevel > 0) {
+      this._flashLevel = Math.max(0, this._flashLevel - dt * 3.4)
+      this.flash.material.opacity = this._flashLevel
+      this.flash.visible = this._flashLevel > 0.01
     }
 
     // Auf welcher Seite der Linie steht der Fahrer? Das Vorzeichen entlang der
@@ -209,7 +217,9 @@ export class SpeedCheck {
       if (neu && vorher > 0) this._zeige(zahl, 'Neue Bestmarke', 'good')
       else if (neu) this._zeige(zahl, '', 'good')
       else this._zeige(zahl, `Beste ${Math.round(this.best)} km/h`, '')
-      this.flash.intensity = 7
+      this._flashLevel = 1
+      this.flash.material.opacity = 1
+      this.flash.visible = true
     }
     this._prevSide = side
   }

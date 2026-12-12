@@ -1,5 +1,19 @@
 import * as THREE from 'three'
 import { LAKE, lakeRadius } from '../heightfield.js'
+import { makeRng } from '../../core/rng.js'
+
+const ICE_NOISE = 256
+function iceNoiseTexture() {
+  const rng = makeRng(2025)
+  const data = new Uint8Array(ICE_NOISE * ICE_NOISE)
+  for (let i = 0; i < data.length; i++) data[i] = Math.floor(rng() * 256)
+  const t = new THREE.DataTexture(data, ICE_NOISE, ICE_NOISE, THREE.RedFormat, THREE.UnsignedByteType)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.magFilter = t.minFilter = THREE.LinearFilter
+  t.generateMipmaps = false
+  t.needsUpdate = true
+  return t
+}
 
 // Zugefrorener See: eine leicht unregelmaessige Scheibe aus Eis, darauf
 // Schneeverwehungen und ein paar Risse. Man kann darueber fahren – das Eis
@@ -30,15 +44,12 @@ const iceFrag = /* glsl */ `
   uniform vec3 uCameraPos;
   uniform float uRiss;       // 0..1: Risse vom Badesteg aus, im Countdown
   uniform vec2 uRissMitte;   // lokal zur Seemitte
+  uniform sampler2D uNoise;
 
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-  }
   float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    return texture2D(uNoise, (i + f + 0.5) / ${ICE_NOISE}.0).r;
   }
   float fbm(vec2 p) {
     float s = 0.0, a = 0.5;
@@ -129,6 +140,7 @@ export function createLake(world, { fogColor, fogDensity, sunDir }) {
       uCameraPos: { value: new THREE.Vector3() },
       uRiss: { value: 0 },
       uRissMitte: { value: new THREE.Vector2() },
+      uNoise: { value: iceNoiseTexture() },
     },
   })
 

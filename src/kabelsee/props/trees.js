@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { assemble, vertexColorMaterial, jitter } from '../../core/geometry.js'
 import { makeRng } from '../../core/rng.js'
-import { COLORS } from '../config.js'
+import { COLORS, WORLD } from '../config.js'
 
 // Die Baeume. Dieselbe Bauweise wie die Tannen im Skital – eine gemergte
 // Geometrie mit Eckfarben je Art, hundertfach als InstancedMesh –, nur
@@ -92,24 +92,44 @@ export function createTrees(scene, placements) {
   const dummy = new THREE.Object3D()
   const tint = new THREE.Color()
   const meshes = []
+  const GRID = 4
+  const half = WORLD.size * 0.5
+  const cell = WORLD.size / GRID
+
   for (const [kind, list] of Object.entries(byKind)) {
-    const mesh = new THREE.InstancedMesh(KINDS[kind].make(), material, list.length)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    list.forEach((p, i) => {
-      dummy.position.set(p.x, p.y - 0.12, p.z)
-      dummy.rotation.set(0, p.rotation, 0)
-      dummy.scale.setScalar(p.scale)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-      const s = 0.88 + p.shade * 0.22
-      tint.setRGB(s, s * (0.98 + p.shade * 0.04), s * 0.98)
-      mesh.setColorAt(i, tint)
-    })
-    mesh.instanceMatrix.needsUpdate = true
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-    scene.add(mesh)
-    meshes.push(mesh)
+    const geo = KINDS[kind].make()
+    const buckets = list.length > 32 ? new Map() : new Map([[0, list]])
+    if (list.length > 32) {
+      for (const p of list) {
+        const cx = Math.max(0, Math.min(GRID - 1, Math.floor((p.x + half) / cell)))
+        const cz = Math.max(0, Math.min(GRID - 1, Math.floor((p.z + half) / cell)))
+        const key = cz * GRID + cx
+        let arr = buckets.get(key)
+        if (!arr) buckets.set(key, (arr = []))
+        arr.push(p)
+      }
+    }
+    for (const sub of buckets.values()) {
+      const mesh = new THREE.InstancedMesh(geo, material, sub.length)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage)
+      sub.forEach((p, i) => {
+        dummy.position.set(p.x, p.y - 0.12, p.z)
+        dummy.rotation.set(0, p.rotation, 0)
+        dummy.scale.setScalar(p.scale)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+        const s = 0.88 + p.shade * 0.22
+        tint.setRGB(s, s * (0.98 + p.shade * 0.04), s * 0.98)
+        mesh.setColorAt(i, tint)
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.computeBoundingSphere()
+      scene.add(mesh)
+      meshes.push(mesh)
+    }
   }
   return meshes
 }

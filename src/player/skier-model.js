@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { assemble, vertexColorMaterial } from '../core/geometry.js'
 
 // Der Fahrer wird prozedural aus Primitiven gebaut – low-poly, flat shaded,
 // mit warmen Farben, damit er im vielen Weiss sofort lesbar bleibt.
@@ -36,7 +37,11 @@ function mat(color, opts = {}) {
 }
 
 // Ein Ski mit aufgebogener Schaufel, extrudiert aus einem Profil.
-function makeSki(material, edgeMaterial) {
+// Gemeinsame Geometrie fuer alle Fahrer (Spieler + Skischule).
+let _skiGeo = null
+let _bindingGeo = null
+function getSkiGeos() {
+  if (_skiGeo) return { ski: _skiGeo, binding: _bindingGeo }
   const length = 1.72
   const shape = new THREE.Shape()
   const w = 0.055
@@ -65,13 +70,18 @@ function makeSki(material, edgeMaterial) {
   // kante des anderen Skis – so gebaut seit dem ersten Commit.
   geo.translate(0.075, 0, 0)
   geo.computeVertexNormals()
+  _skiGeo = geo
+  _bindingGeo = new THREE.BoxGeometry(0.14, 0.05, 0.3)
+  return { ski: _skiGeo, binding: _bindingGeo }
+}
 
+function makeSki(material, edgeMaterial) {
+  const { ski: geo, binding: bindingGeo } = getSkiGeos()
   const ski = new THREE.Group()
   const body = new THREE.Mesh(geo, material)
   body.castShadow = true
   ski.add(body)
 
-  const bindingGeo = new THREE.BoxGeometry(0.14, 0.05, 0.3)
   const binding = new THREE.Mesh(bindingGeo, edgeMaterial)
   binding.position.set(0, 0.055, 0)
   binding.castShadow = true
@@ -80,42 +90,33 @@ function makeSki(material, edgeMaterial) {
   return ski
 }
 
-function makePole(material, gripMaterial) {
-  const group = new THREE.Group()
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.011, 1.12, 6), material)
-  shaft.castShadow = true
-  group.add(shaft)
-
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 6), gripMaterial)
-  grip.position.y = 0.54
-  group.add(grip)
-
-  const basket = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 4, 8), gripMaterial)
-  basket.rotation.x = Math.PI / 2
-  basket.position.y = -0.46
-  group.add(basket)
-  return group
+function makePole(poleColor, gripColor, bodyMat) {
+  // Drei Teile (Schaft, Griff, Teller) in einem Mesh zusammengefasst; bleibt
+  // letztes Kind im Arm, damit die 404-Seite den Stock abnehmen kann.
+  const geo = assemble([
+    { geo: new THREE.CylinderGeometry(0.016, 0.011, 1.12, 6), color: poleColor },
+    { geo: new THREE.CylinderGeometry(0.028, 0.028, 0.16, 6), color: gripColor, position: [0, 0.54, 0] },
+    { geo: new THREE.TorusGeometry(0.06, 0.014, 4, 8), color: gripColor, position: [0, -0.46, 0], rotation: [Math.PI / 2, 0, 0] },
+  ])
+  const mesh = new THREE.Mesh(geo, bodyMat)
+  mesh.castShadow = true
+  return mesh
 }
 
-export function createSkierModel() {
+export function createSkierModel(colors = {}) {
+  const pal = { ...PALETTE, ...colors }
   const root = new THREE.Group()
   root.name = 'skier'
 
+  const bodyMat = vertexColorMaterial({ roughness: 0.78 })
   const materials = {
-    jacket: mat(PALETTE.jacket),
-    jacketDark: mat(PALETTE.jacketDark),
-    pants: mat(PALETTE.pants),
-    boot: mat(PALETTE.boot, { roughness: 0.55 }),
-    skin: mat(PALETTE.skin, { flat: false, roughness: 0.9 }),
-    helmet: mat(PALETTE.helmet, { flat: false, roughness: 0.42 }),
-    goggle: mat(PALETTE.goggle, { roughness: 0.4 }),
-    glass: mat(PALETTE.goggleGlass, { flat: false, roughness: 0.12, metalness: 0.6 }),
-    glove: mat(PALETTE.glove),
-    pole: mat(PALETTE.pole, { roughness: 0.4, metalness: 0.5 }),
-    ski: mat(PALETTE.ski, { roughness: 0.35 }),
-    skiEdge: mat(PALETTE.skiEdge, { roughness: 0.5 }),
-    pack: mat(PALETTE.pack),
-    scarf: mat(PALETTE.scarf, { roughness: 0.95 }),
+    body: bodyMat,
+    skin: mat(pal.skin, { flat: false, roughness: 0.9 }),
+    helmet: mat(pal.helmet, { flat: false, roughness: 0.42 }),
+    goggle: mat(pal.goggle, { roughness: 0.4 }),
+    glass: mat(pal.goggleGlass, { flat: false, roughness: 0.12, metalness: 0.6 }),
+    ski: mat(pal.ski, { roughness: 0.35 }),
+    skiEdge: mat(pal.skiEdge, { roughness: 0.5 }),
   }
 
   // --- Ski --------------------------------------------------------------
@@ -131,24 +132,21 @@ export function createSkierModel() {
   // Jedes Bein haengt an seiner Huefte. So kann es im Pflug nach aussen
   // schwingen und am Hang einzeln einknicken, ohne dass sich die Ruhelage
   // gegenueber dem alten, starren Beinpaar um einen Millimeter verschiebt.
+  // Stiefel, Schienbein und Oberschenkel sind starr zueinander -> ein Draw Call.
   const legs = new THREE.Group()
   legs.position.y = 0.1
   const legSides = {}
   for (const side of [-1, 1]) {
     const hip = new THREE.Group()
     hip.position.set(side * HIP.x, HIP.y, 0)
-    const at = (mesh, x, y, z) => {
-      mesh.position.set(x - side * HIP.x, y - HIP.y, z)
-      mesh.castShadow = true
-      hip.add(mesh)
-      return mesh
-    }
-
-    at(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.19, 0.29), materials.boot), side * 0.19, 0.11, -0.01)
-    const shin = at(new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.082, 0.42, 7), materials.pants), side * 0.185, 0.4, 0.02)
-    shin.rotation.x = -0.16
-    const thigh = at(new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.1, 0.36, 7), materials.pants), side * 0.16, 0.72, -0.04)
-    thigh.rotation.x = 0.34
+    const legGeo = assemble([
+      { geo: new THREE.BoxGeometry(0.17, 0.19, 0.29), color: pal.boot, position: [side * 0.19 - side * HIP.x, 0.11 - HIP.y, -0.01] },
+      { geo: new THREE.CylinderGeometry(0.095, 0.082, 0.42, 7), color: pal.pants, position: [side * 0.185 - side * HIP.x, 0.4 - HIP.y, 0.02], rotation: [-0.16, 0, 0] },
+      { geo: new THREE.CylinderGeometry(0.115, 0.1, 0.36, 7), color: pal.pants, position: [side * 0.16 - side * HIP.x, 0.72 - HIP.y, -0.04], rotation: [0.34, 0, 0] },
+    ])
+    const legMesh = new THREE.Mesh(legGeo, bodyMat)
+    legMesh.castShadow = true
+    hip.add(legMesh)
 
     legs.add(hip)
     legSides[side < 0 ? 'left' : 'right'] = hip
@@ -156,26 +154,19 @@ export function createSkierModel() {
   root.add(legs)
 
   // --- Torso ------------------------------------------------------------
+  // Brust, Saum, Rucksack und Schal bewegen sich immer gemeinsam -> ein Mesh.
   const torso = new THREE.Group()
   torso.position.set(0, 0.98, -0.02)
-  const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.3, 3, 8), materials.jacket)
-  chest.castShadow = true
-  torso.add(chest)
-
-  const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.245, 0.1, 9), materials.jacketDark)
-  hem.position.y = -0.2
-  torso.add(hem)
-
-  // Lokales +Z ist die Blickrichtung – der Rucksack gehoert nach hinten.
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.36, 0.16), materials.pack)
-  pack.position.set(0, 0.05, -0.26)
-  pack.castShadow = true
-  torso.add(pack)
-
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.055, 5, 10), materials.scarf)
-  scarf.rotation.x = Math.PI / 2
-  scarf.position.y = 0.27
-  torso.add(scarf)
+  const torsoGeo = assemble([
+    { geo: new THREE.CapsuleGeometry(0.24, 0.3, 3, 8), color: pal.jacket },
+    { geo: new THREE.CylinderGeometry(0.26, 0.245, 0.1, 9), color: pal.jacketDark, position: [0, -0.2, 0] },
+    // Lokales +Z ist die Blickrichtung – der Rucksack gehoert nach hinten.
+    { geo: new THREE.BoxGeometry(0.3, 0.36, 0.16), color: pal.pack, position: [0, 0.05, -0.26] },
+    { geo: new THREE.TorusGeometry(0.15, 0.055, 5, 10), color: pal.scarf, position: [0, 0.27, 0], rotation: [Math.PI / 2, 0, 0] },
+  ])
+  const torsoMesh = new THREE.Mesh(torsoGeo, bodyMat)
+  torsoMesh.castShadow = true
+  torso.add(torsoMesh)
 
   // --- Arme -------------------------------------------------------------
   const arms = {}
@@ -183,25 +174,19 @@ export function createSkierModel() {
     const arm = new THREE.Group()
     arm.position.set(side * 0.27, 0.16, 0)
 
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.24, 3, 6), materials.jacket)
-    upper.position.set(side * 0.04, -0.16, 0.02)
-    upper.rotation.z = side * -0.22
-    upper.castShadow = true
-    arm.add(upper)
-
-    // Unterarm nach vorne, wie in der Abfahrtshocke.
-    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.22, 3, 6), materials.jacket)
-    fore.position.set(side * 0.12, -0.4, 0.16)
-    fore.rotation.set(0.62, 0, side * -0.18)
-    fore.castShadow = true
-    arm.add(fore)
-
-    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 6), materials.glove)
-    glove.position.set(side * 0.16, -0.52, 0.29)
-    arm.add(glove)
+    const armGeo = assemble([
+      { geo: new THREE.CapsuleGeometry(0.078, 0.24, 3, 6), color: pal.jacket, position: [side * 0.04, -0.16, 0.02], rotation: [0, 0, side * -0.22] },
+      // Unterarm nach vorne, wie in der Abfahrtshocke.
+      { geo: new THREE.CapsuleGeometry(0.068, 0.22, 3, 6), color: pal.jacket, position: [side * 0.12, -0.4, 0.16], rotation: [0.62, 0, side * -0.18] },
+      { geo: new THREE.SphereGeometry(0.085, 7, 6), color: pal.glove, position: [side * 0.16, -0.52, 0.29] },
+    ])
+    const armMesh = new THREE.Mesh(armGeo, bodyMat)
+    armMesh.castShadow = true
+    arm.add(armMesh)
 
     // Stock: Griff in der Hand, Teller weit hinten – klassische Abfahrtshaltung.
-    const pole = makePole(materials.pole, materials.glove)
+    // Bleibt letztes Kind im Arm (abseits/fahrer.js nimmt ihn ab).
+    const pole = makePole(pal.pole, pal.glove, bodyMat)
     pole.position.set(side * 0.16, -0.52, 0.29)
     pole.rotation.set(1.02, 0, side * 0.16)
     arm.add(pole)
@@ -213,6 +198,8 @@ export function createSkierModel() {
   root.add(torso)
 
   // --- Kopf -------------------------------------------------------------
+  // Reihenfolge [face, helmet, goggleBand, lens, nose] bleibt erhalten:
+  // abseits/fahrer.js nimmt children.slice(1, 4) als Helm+Brille ab.
   const head = new THREE.Group()
   head.position.set(0, 0.42, 0.02)
 

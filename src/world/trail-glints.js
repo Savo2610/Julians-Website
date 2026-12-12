@@ -181,10 +181,13 @@ export function createTrailGlints(trails) {
     }
     for (let i = n; i < count; i++) alpha[i] = 0
     geo.setDrawRange(0, n)
-    geo.attributes.position.needsUpdate = true
-    geo.attributes.aAlpha.needsUpdate = true
-    geo.attributes.aSize.needsUpdate = true
-    geo.attributes.aColor.needsUpdate = true
+    points.visible = n > 0
+    if (n > 0) {
+      geo.attributes.position.needsUpdate = true
+      geo.attributes.aAlpha.needsUpdate = true
+      geo.attributes.aSize.needsUpdate = true
+      geo.attributes.aColor.needsUpdate = true
+    }
   }
 
   return { points, update }

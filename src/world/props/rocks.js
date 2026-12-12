@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { assemble, vertexColorMaterial, snowDust, jitter } from '../../core/geometry.js'
-import { COLORS } from '../../config.js'
+import { COLORS, WORLD } from '../../config.js'
 import { makeRng } from '../../core/rng.js'
 
 // Findlinge: verzogene Ikosaeder mit Schneeauflage auf den Oberseiten.
@@ -44,33 +44,55 @@ export function createRocks(world, placements, seed = 4711) {
   const dummy = new THREE.Object3D()
   const meshes = []
 
+  const GRID = 4
+  const half = WORLD.size * 0.5
+  const cell = WORLD.size / GRID
+
   variants.forEach((geo, vi) => {
     const list = groups[vi]
     if (!list.length) return
     geo.computeBoundingBox()
     const topY = geo.boundingBox.max.y
-    const mesh = new THREE.InstancedMesh(geo, material, list.length)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    list.forEach((p, i) => {
-      const s = p.scale
-      // Knapp zur Haelfte eingegraben – so schwebt auch am Hang nichts.
-      dummy.position.set(p.x, world.heightAt(p.x, p.z) - s * 0.46, p.z)
-      dummy.rotation.set((p.tilt || 0) * 0.25, p.rotation, (p.tilt || 0) * 0.2)
-      dummy.scale.set(s * (p.stretch || 1), s * 0.86, s)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-      // Die Blob-Form ragt weiter als der Grundradius – lieber grosszuegig,
-      // sonst steckt man optisch im Fels. Die Hoehe ist die der Kuppe ueber
-      // dem Boden: die meisten Steine ragen 0,3 bis 0,9 m auf und lassen sich
-      // mit der Leertaste ueberspringen (Scheitel 1,14 m).
-      world.addCollider(p.x, p.z, s * 1.02 * (p.stretch || 1), null, Math.max(0.2, topY * s * 0.86 - s * 0.46))
-      // Die Kuppe in Weltkoordinaten: darauf stellt sich der Steinbock.
-      p.top = world.heightAt(p.x, p.z) - s * 0.46 + topY * s * 0.86
-    })
-    mesh.instanceMatrix.needsUpdate = true
-    meshes.push(mesh)
-    world.scene.add(mesh)
+
+    const buckets = list.length > 32 ? new Map() : new Map([[0, list]])
+    if (list.length > 32) {
+      for (const p of list) {
+        const cx = Math.max(0, Math.min(GRID - 1, Math.floor((p.x + half) / cell)))
+        const cz = Math.max(0, Math.min(GRID - 1, Math.floor((p.z + half) / cell)))
+        const key = cz * GRID + cx
+        let arr = buckets.get(key)
+        if (!arr) buckets.set(key, (arr = []))
+        arr.push(p)
+      }
+    }
+
+    for (const sub of buckets.values()) {
+      const mesh = new THREE.InstancedMesh(geo, material, sub.length)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage)
+      sub.forEach((p, i) => {
+        const s = p.scale
+        const h = world.heightAt(p.x, p.z)
+        // Knapp zur Haelfte eingegraben – so schwebt auch am Hang nichts.
+        dummy.position.set(p.x, h - s * 0.46, p.z)
+        dummy.rotation.set((p.tilt || 0) * 0.25, p.rotation, (p.tilt || 0) * 0.2)
+        dummy.scale.set(s * (p.stretch || 1), s * 0.86, s)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+        // Die Blob-Form ragt weiter als der Grundradius – lieber grosszuegig,
+        // sonst steckt man optisch im Fels. Die Hoehe ist die der Kuppe ueber
+        // dem Boden: die meisten Steine ragen 0,3 bis 0,9 m auf und lassen sich
+        // mit der Leertaste ueberspringen (Scheitel 1,14 m).
+        world.addCollider(p.x, p.z, s * 1.02 * (p.stretch || 1), null, Math.max(0.2, topY * s * 0.86 - s * 0.46))
+        // Die Kuppe in Weltkoordinaten: darauf stellt sich der Steinbock.
+        p.top = h - s * 0.46 + topY * s * 0.86
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.computeBoundingSphere()
+      meshes.push(mesh)
+      world.scene.add(mesh)
+    }
   })
   return meshes
 }

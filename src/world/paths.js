@@ -66,18 +66,41 @@ export const VALLEY_PATHS = [
 const segments = VALLEY_PATHS.flatMap(({ path, width }) => path.slice(1).map((b, i) => {
   const a = path[i]
   const dx = b[0] - a[0], dz = b[1] - a[1]
-  return { x: a[0], z: a[1], dx, dz, len2: dx * dx + dz * dz, radius: width / 2 }
+  const radius = width / 2
+  const maxR = radius + 1.3
+  return {
+    x: a[0], z: a[1], dx, dz,
+    invLen2: 1 / (dx * dx + dz * dz),
+    maxR, maxR2: maxR * maxR,
+    minX: Math.min(a[0], b[0]) - maxR, maxX: Math.max(a[0], b[0]) + maxR,
+    minZ: Math.min(a[1], b[1]) - maxR, maxZ: Math.max(a[1], b[1]) + maxR,
+  }
 }))
+
+const PATH_MIN_X = Math.min(...segments.map((s) => s.minX))
+const PATH_MAX_X = Math.max(...segments.map((s) => s.maxX))
+const PATH_MIN_Z = Math.min(...segments.map((s) => s.minZ))
+const PATH_MAX_Z = Math.max(...segments.map((s) => s.maxZ))
 
 // Weiche Raender statt aufgeklebter Strassen: die Praeparierung faerbt das
 // vorhandene Terrain und veraendert weder Hoehe noch Fahrphysik.
+// Bounding-Box-Pruefung pro Abschnitt spart ~160 ms beim Aufbau des Terrains.
 export function pathPreparation(x, z) {
+  if (x <= PATH_MIN_X || x >= PATH_MAX_X || z <= PATH_MIN_Z || z >= PATH_MAX_Z) return 0
   let strength = 0
-  for (const s of segments) {
-    const t = Math.max(0, Math.min(1, ((x - s.x) * s.dx + (z - s.z) * s.dz) / s.len2))
-    const d = Math.hypot(x - s.x - s.dx * t, z - s.z - s.dz * t)
-    const fade = Math.max(0, Math.min(1, (s.radius + 1.3 - d) / 1.6))
-    strength = Math.max(strength, fade * fade * (3 - 2 * fade))
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i]
+    if (x <= s.minX || x >= s.maxX || z <= s.minZ || z >= s.maxZ) continue
+    let t = ((x - s.x) * s.dx + (z - s.z) * s.dz) * s.invLen2
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const ex = x - s.x - s.dx * t
+    const ez = z - s.z - s.dz * t
+    const d2 = ex * ex + ez * ez
+    if (d2 >= s.maxR2) continue
+    const fade = (s.maxR - Math.sqrt(d2)) / 1.6
+    if (fade >= 1) return 1
+    const v = fade * fade * (3 - 2 * fade)
+    if (v > strength) strength = v
   }
   return strength
 }

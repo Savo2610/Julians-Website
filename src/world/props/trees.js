@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { assemble, vertexColorMaterial } from '../../core/geometry.js'
 import { makeRng } from '../../core/rng.js'
-import { COLORS } from '../../config.js'
+import { COLORS, WORLD } from '../../config.js'
 
 // Drei Tannensilhouetten und eine kahle Laerche. Jede Variante ist eine gemergte
 // Geometrie mit Vertex-Farben und wird als InstancedMesh hunderfach gesetzt.
@@ -84,32 +84,55 @@ export function createForest(world, placements) {
   const dummy = new THREE.Object3D()
   const tintColor = new THREE.Color()
 
+  // Raeumliches Raster (4x4 Zellen) pro Baumvariante: statt alle 1 010 Baeume
+  // in vier talweiten InstancedMeshes jeden Frame komplett durch Kamera und
+  // Schattenkarte zu schieben, blendet Three.js drei Viertel per Frustum-Culling aus.
+  const GRID = 4
+  const half = WORLD.size * 0.5
+  const cell = WORLD.size / GRID
+
   VARIANTS.forEach((variant, vi) => {
     const list = groups[vi]
     if (!list.length) return
     const geo = variant.bare ? larchGeometry() : firGeometry(variant)
-    const mesh = new THREE.InstancedMesh(geo, material, list.length)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage)
 
-    list.forEach((p, i) => {
-      dummy.position.set(p.x, world.heightAt(p.x, p.z) - 0.15, p.z)
-      dummy.rotation.set(p.tiltX || 0, p.rotation, p.tiltZ || 0)
-      dummy.scale.setScalar(p.scale)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-      // Leichte Farbstreuung, damit der Wald nicht wie eine Tapete wirkt.
-      const shade = 0.86 + p.shade * 0.24
-      tintColor.setRGB(shade, shade * (0.98 + p.shade * 0.04), shade * 1.02)
-      mesh.setColorAt(i, tintColor)
+    const buckets = list.length > 36 ? new Map() : new Map([[0, list]])
+    if (list.length > 36) {
+      for (const p of list) {
+        const cx = Math.max(0, Math.min(GRID - 1, Math.floor((p.x + half) / cell)))
+        const cz = Math.max(0, Math.min(GRID - 1, Math.floor((p.z + half) / cell)))
+        const key = cz * GRID + cx
+        let arr = buckets.get(key)
+        if (!arr) buckets.set(key, (arr = []))
+        arr.push(p)
+      }
+    }
 
-      world.addCollider(p.x, p.z, variant.collide * p.scale)
-    })
-    mesh.instanceMatrix.needsUpdate = true
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-    meshes.push(mesh)
-    world.scene.add(mesh)
+    for (const sub of buckets.values()) {
+      const mesh = new THREE.InstancedMesh(geo, material, sub.length)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage)
+
+      sub.forEach((p, i) => {
+        dummy.position.set(p.x, world.heightAt(p.x, p.z) - 0.15, p.z)
+        dummy.rotation.set(p.tiltX || 0, p.rotation, p.tiltZ || 0)
+        dummy.scale.setScalar(p.scale)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+        // Leichte Farbstreuung, damit der Wald nicht wie eine Tapete wirkt.
+        const shade = 0.86 + p.shade * 0.24
+        tintColor.setRGB(shade, shade * (0.98 + p.shade * 0.04), shade * 1.02)
+        mesh.setColorAt(i, tintColor)
+
+        world.addCollider(p.x, p.z, variant.collide * p.scale)
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.computeBoundingSphere()
+      meshes.push(mesh)
+      world.scene.add(mesh)
+    }
   })
 
   return meshes

@@ -69,15 +69,15 @@ function skiZeichen(g) {
 // Drittel. Jede Figur hat ihr eigenes Material (createSkierModel baut es
 // neu), deshalb lassen sich die Farben einzeln setzen.
 export function createSkischulFigur({ kind = false, jacke = SKISCHULE_BLAU, helm = 0xf2ede2, hose = 0x2f3d5c, ski = 0xd8dee6 } = {}) {
-  const model = createSkierModel()
-  const m = model.userData.parts.materials
-  m.jacket.color.set(jacke)
-  m.jacketDark.color.set(new THREE.Color(jacke).multiplyScalar(0.72))
-  m.helmet.color.set(helm)
-  m.pants.color.set(hose)
-  m.glove.color.set(hose)
-  m.ski.color.set(ski)
-  m.pack.color.set(kind ? jacke : 0x2f3d5c)
+  const model = createSkierModel({
+    jacket: jacke,
+    jacketDark: new THREE.Color(jacke).multiplyScalar(0.72).getHex(),
+    helmet: helm,
+    pants: hose,
+    glove: hose,
+    ski,
+    pack: kind ? jacke : 0x2f3d5c,
+  })
   if (kind) model.scale.setScalar(0.62)
   model.traverse((o) => { if (o.isMesh) o.castShadow = true })
   return model

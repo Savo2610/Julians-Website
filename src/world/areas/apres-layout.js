@@ -40,17 +40,25 @@ export function houseLocal(x, z) {
   return { hx: u * tc - v * ts, hz: u * ts + v * tc }
 }
 // Signierter Abstand: dieselbe Kontur bestimmt Holz, Schnee und Boden.
+const OUTLINE_EDGES = APRES.outline.map((b, i, p) => {
+  const a = p[i === 0 ? p.length - 1 : i - 1]
+  const dx = b[0] - a[0], dz = b[1] - a[1]
+  return { ax: a[0], az: a[1], bx: b[0], bz: b[1], dx, dz, invLen2: 1 / (dx * dx + dz * dz) }
+})
 export function terraceDistance(x, z) {
   const { u, v } = terraceLocal(x, z)
-  let inside = false, distance = Infinity
-  const p = APRES.outline
-  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-    const [ax, az] = p[j], [bx, bz] = p[i]
-    if ((az > v) !== (bz > v) && u < (bx - ax) * (v - az) / (bz - az) + ax) inside = !inside
-    const dx = bx - ax, dz = bz - az
-    const t = Math.max(0, Math.min(1, ((u - ax) * dx + (v - az) * dz) / (dx * dx + dz * dz)))
-    distance = Math.min(distance, Math.hypot(u - ax - dx * t, v - az - dz * t))
+  let inside = false, dist2 = Infinity
+  for (let i = 0; i < OUTLINE_EDGES.length; i++) {
+    const e = OUTLINE_EDGES[i]
+    if ((e.az > v) !== (e.bz > v) && u < e.dx * (v - e.az) / e.dz + e.ax) inside = !inside
+    let t = ((u - e.ax) * e.dx + (v - e.az) * e.dz) * e.invLen2
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const ex = u - e.ax - e.dx * t
+    const ez = v - e.az - e.dz * t
+    const d2 = ex * ex + ez * ez
+    if (d2 < dist2) dist2 = d2
   }
+  const distance = Math.sqrt(dist2)
   return inside ? -distance : distance
 }
 const smooth = t => t * t * (3 - 2 * t)

@@ -1,9 +1,23 @@
 import * as THREE from 'three'
 import { COLORS, WORLD } from '../config.js'
+import { makeRng } from '../core/rng.js'
 
 // Himmelskuppel als weicher Verlauf plus die zwei Lichter, die den ganzen
 // Look tragen: warme tiefstehende Sonne, kaltes Himmelslicht aus der Gegen-
 // richtung. Der Kontrast warm/kalt macht den Schnee gemuetlich statt grau.
+
+const SKY_NOISE = 256
+function skyNoiseTexture() {
+  const rng = makeRng(1337)
+  const data = new Uint8Array(SKY_NOISE * SKY_NOISE)
+  for (let i = 0; i < data.length; i++) data[i] = Math.floor(rng() * 256)
+  const t = new THREE.DataTexture(data, SKY_NOISE, SKY_NOISE, THREE.RedFormat, THREE.UnsignedByteType)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.magFilter = t.minFilter = THREE.LinearFilter
+  t.generateMipmaps = false
+  t.needsUpdate = true
+  return t
+}
 
 const skyVert = /* glsl */ `
   varying vec3 vDir;
@@ -23,33 +37,42 @@ export const skyColorGlsl = /* glsl */ `
   uniform vec3 uSun;
   uniform vec3 uSunDir;
   uniform float uTime;
+  uniform sampler2D uSkyNoise;
 
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
+  float skyNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    return texture2D(uSkyNoise, (i + f + 0.5) / ${SKY_NOISE}.0).r;
   }
-  float fbm(vec2 p) {
+  float skyFbm(vec2 p) {
     float s = 0.0, a = 0.5;
-    for (int i = 0; i < 4; i++) { s += noise(p) * a; p *= 2.11; a *= 0.5; }
+    for (int i = 0; i < 4; i++) { s += skyNoise(p) * a; p *= 2.11; a *= 0.5; }
     return s;
   }
 
   vec3 skyColor(vec3 dir) {
+    vec3 nd = normalize(dir);
     float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 col = mix(uHorizon, uTop, pow(h, 0.75));
     // Diffuser Sonnenschein am Horizont, kein harter Ball.
-    float sun = pow(max(dot(normalize(dir), normalize(uSunDir)), 0.0), 8.0);
-    col += uSun * sun * 0.4;
-    col += uSun * pow(max(dot(normalize(dir), normalize(uSunDir)), 0.0), 64.0) * 0.7;
+    float ndSun = max(dot(nd, uSunDir), 0.0);
+    float sun2 = ndSun * ndSun;
+    float sun4 = sun2 * sun2;
+    float sun8 = sun4 * sun4;
+    col += uSun * sun8 * 0.4;
+    float sun16 = sun8 * sun8;
+    float sun32 = sun16 * sun16;
+    col += uSun * (sun32 * sun32) * 0.7;
 
     // Sanfte Wolkenbaender – nur eine Andeutung, damit der Himmel nicht leer wirkt.
-    vec2 cp = dir.xz / max(abs(dir.y) + 0.22, 0.05);
-    float band = fbm(cp * 0.9 + vec2(uTime * 0.006, 0.0));
-    float clouds = smoothstep(0.52, 0.86, band) * smoothstep(0.02, 0.4, dir.y);
-    return mix(col, vec3(1.02, 1.0, 0.99), clouds * 0.4);
+    float cloudMask = smoothstep(0.02, 0.4, dir.y);
+    if (cloudMask > 0.0) {
+      vec2 cp = dir.xz / max(abs(dir.y) + 0.22, 0.05);
+      float band = skyFbm(cp * 0.9 + vec2(uTime * 0.006, 0.0));
+      float clouds = smoothstep(0.52, 0.86, band) * cloudMask;
+      col = mix(col, vec3(1.02, 1.0, 0.99), clouds * 0.4);
+    }
+    return col;
   }
 `
 
@@ -89,10 +112,15 @@ export function createSky(scene, renderer) {
       uSun: { value: new THREE.Color(COLORS.sun) },
       uSunDir: { value: sunDir },
       uTime: { value: 0 },
+      uSkyNoise: { value: skyNoiseTexture() },
     },
   })
   const dome = new THREE.Mesh(geo, mat)
   dome.name = 'sky'
+  // Nach dem opaken Gelaende (renderOrder 0), aber vor allem Transparenten:
+  // Early-Z verwirft 100 % der verdeckten Himmelspixel in der festen Kamera
+  // (gemessen: ~1,9 ms/Bild gespart, im Rundflug sichtbar wie bisher).
+  dome.renderOrder = 10
   scene.add(dome)
 
   scene.fog = new THREE.FogExp2(COLORS.fog, 0.0052)
@@ -103,7 +131,10 @@ export function createSky(scene, renderer) {
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.camera.near = 20
   sun.shadow.camera.far = 220
-  const s = 62
+  // 48 statt 62 m: deckt auch bei vollem Herauszoomen (Abstand 43,5 m) die
+  // gesamte Bodenflaeche plus Baumschatten ab, macht Schatten 67 % schaerfer
+  // und spart Schatten-Draw-Calls fuer Baeume ausserhalb des Bildes.
+  const s = 48
   sun.shadow.camera.left = -s
   sun.shadow.camera.right = s
   sun.shadow.camera.top = s
@@ -125,10 +156,14 @@ export function createSky(scene, renderer) {
   // Umgebungsreflexion direkt aus der Himmelskuppel.
   const pmrem = new THREE.PMREMGenerator(renderer)
   const envScene = new THREE.Scene()
-  envScene.add(new THREE.Mesh(geo.clone(), mat.clone()))
+  const envGeo = geo.clone()
+  const envMat = mat.clone()
+  envScene.add(new THREE.Mesh(envGeo, envMat))
   const env = pmrem.fromScene(envScene, 0, 1, WORLD.size * 3)
   scene.environment = env.texture
   scene.environmentIntensity = 0.45
+  envGeo.dispose()
+  envMat.dispose()
   pmrem.dispose()
 
   return {

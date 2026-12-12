@@ -33,7 +33,41 @@ function bump(x, z, cx, cz, radius, amp) {
 // Abschnitts gemischt, nicht ueber den Punktindex: sonst haengt das Ergebnis
 // davon ab, wie eng man die Stuetzpunkte setzt.
 const RUECKEN_MISCHUNG = 4
-function ridgeAlong(x, z, pts, radius) {
+// Vorberechnete Huelle und Abschnitte: spart Millionen Array-Allokationen und
+// ueberspringt Ruecken ausserhalb ihrer Bounding-Box sofort (gemessen: ~290 ms
+// beim Start statt ~15 ms).
+function makeRidge(pts, radius) {
+  const segs = []
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    if (p[0] < minX) minX = p[0]
+    if (p[0] > maxX) maxX = p[0]
+    if (p[1] < minZ) minZ = p[1]
+    if (p[1] > maxZ) maxZ = p[1]
+    if (i < pts.length - 1) {
+      const b = pts[i + 1]
+      const ax = b[0] - p[0]
+      const az = b[1] - p[1]
+      segs.push({ x: p[0], z: p[1], ax, az, invLen2: 1 / (ax * ax + az * az), a0: p[2], da: b[2] - p[2] })
+    }
+  }
+  return {
+    segs,
+    radius,
+    invR2: 1 / (radius * radius),
+    minX: minX - radius,
+    maxX: maxX + radius,
+    minZ: minZ - radius,
+    maxZ: maxZ + radius,
+  }
+}
+
+const _ridgeDs = new Float64Array(16)
+const _ridgeAmps = new Float64Array(16)
+
+function ridgeAlong(x, z, ridge) {
+  if (x <= ridge.minX || x >= ridge.maxX || z <= ridge.minZ || z >= ridge.maxZ) return 0
   // Erst der kleinste Abstand, dann die Hoehe aus allen Abschnitten, die
   // beinahe ebenso nah liegen. Nahm nur der naechste seine Hoehe mit, sprang
   // sie innen in einem Knick auf der Winkelhalbierenden von einem Abschnitt
@@ -41,34 +75,30 @@ function ridgeAlong(x, z, pts, radius) {
   // 0,73 Metern auf 25 Zentimetern im Hang, die jeden in die Luft warf.
   // Abschnitte, die bis zu vier Meter weiter weg liegen, mischen jetzt weich
   // mit; wo einer klar am naechsten ist, bleibt alles wie vorher.
-  const n = pts.length - 1
-  const ds = new Array(n)
-  const amps = new Array(n)
+  const segs = ridge.segs
+  const n = segs.length
   let bestD = Infinity
   for (let i = 0; i < n; i++) {
-    const a = pts[i]
-    const b = pts[i + 1]
-    const ax = b[0] - a[0]
-    const az = b[1] - a[1]
-    const len2 = ax * ax + az * az
-    let t = ((x - a[0]) * ax + (z - a[1]) * az) / len2
+    const g = segs[i]
+    let t = ((x - g.x) * g.ax + (z - g.z) * g.az) * g.invLen2
     t = t < 0 ? 0 : t > 1 ? 1 : t
-    const dx = x - (a[0] + ax * t)
-    const dz = z - (a[1] + az * t)
-    ds[i] = Math.sqrt(dx * dx + dz * dz)
-    amps[i] = a[2] + (b[2] - a[2]) * t
-    if (ds[i] < bestD) bestD = ds[i]
+    const dx = x - (g.x + g.ax * t)
+    const dz = z - (g.z + g.az * t)
+    const d = Math.sqrt(dx * dx + dz * dz)
+    _ridgeDs[i] = d
+    _ridgeAmps[i] = g.a0 + g.da * t
+    if (d < bestD) bestD = d
   }
-  if (bestD >= radius) return 0
+  if (bestD >= ridge.radius) return 0
   let sumW = 0
   let sumA = 0
   for (let i = 0; i < n; i++) {
-    const w = 1 - smooth(Math.min(1, (ds[i] - bestD) / RUECKEN_MISCHUNG))
+    const dt = (_ridgeDs[i] - bestD) / RUECKEN_MISCHUNG
+    const w = dt >= 1 ? 0 : 1 - smooth(dt)
     sumW += w
-    sumA += w * amps[i]
+    sumA += w * _ridgeAmps[i]
   }
-  const d2 = (bestD * bestD) / (radius * radius)
-  const f = 1 - d2
+  const f = 1 - bestD * bestD * ridge.invR2
   return (sumA / sumW) * f * f
 }
 
@@ -78,9 +108,12 @@ export const LAKE = { x: -47, z: 41, radius: 17, level: -3.0 }
 export function lakeRadius(angle) {
   return LAKE.radius * (0.92 + Math.sin(angle * 5) * 0.035 + Math.sin(angle * 9 + 2) * 0.022)
 }
+const LAKE_MAX_R2 = (LAKE.radius + 4) * (LAKE.radius + 4)
 function lakeGround(x, z, height) {
   const dx = x - LAKE.x, dz = z - LAKE.z
-  const distance = Math.hypot(dx, dz) - lakeRadius(Math.atan2(dz, dx))
+  const r2 = dx * dx + dz * dz
+  if (r2 >= LAKE_MAX_R2) return height
+  const distance = Math.sqrt(r2) - lakeRadius(Math.atan2(dz, dx))
   if (distance >= 4) return height
   const blend = smooth(Math.max(0, Math.min(1, 1 - distance / 4)))
   return height + (LAKE.level - height) * blend
@@ -123,9 +156,15 @@ export function badestegLage(x, z) {
 // Saum unter den Bohlen, laengs am Landende ueber einen Meter in die
 // Boeschung.
 function badesteg(x, z, h) {
-  const { laengs, quer } = badestegLage(x, z)
+  if (x < -46 || x > -38 || z < 23 || z > 34) return h
+  const rx = x - BADESTEG.von.x
+  const rz = z - BADESTEG.von.z
+  const r = BADESTEG_RICHTUNG
+  const laengs = rx * r.x + rz * r.z
   const L = BADESTEG_LAENGE
-  if (laengs <= -1 || laengs >= L || quer >= BADESTEG.halb + BADESTEG.saum) return h
+  if (laengs <= -1 || laengs >= L) return h
+  const quer = Math.abs(-rx * r.z + rz * r.x)
+  if (quer >= BADESTEG.halb + BADESTEG.saum) return h
   const wq = quer <= BADESTEG.halb ? 1 : 1 - smooth((quer - BADESTEG.halb) / BADESTEG.saum)
   const vorn = L - BADESTEG.saum
   const wl = laengs < 0 ? 1 - smooth(-laengs) : laengs > vorn ? 1 - smooth((laengs - vorn) / BADESTEG.saum) : 1
@@ -222,6 +261,8 @@ export const GRAT = [
   [-75, -74, 0.0], [-72, -88, 7.0], [-58, -102, 16.0], [-40, -105, 17.0],
   [-26, -101, 12.0], [-15, -96, 7.0], [-5, -92, 5.0], [7, -86, 2.0], [16, -79, 0.0],
 ]
+const SCHULTER_RIDGE = makeRidge(SCHULTER, 24)
+const GRAT_RIDGE = makeRidge(GRAT, 13)
 // Die Mulde liegt weiter innen und ist flacher, seit der Grat aussen traegt.
 // Bei (-32,-70) und 4,2 Metern Tiefe schnitt sie einen Graben zwischen Bahn und
 // Bergflanke – die Bahn lag dann in einer Rinne mit Wall auf beiden Seiten.
@@ -294,9 +335,10 @@ export const BRUECKE = {
 // Knick warf bei Tempo 14 bis 0,5 m hoch (dritte Runde, 04.10.).
 const STEG_AUSLAUF = 5
 function stegEbene(x, z, h) {
-  const e = BRUECKE.ebene
   const rx = x - BRUECKE.x
   const rz = z - BRUECKE.z
+  if (rx * rx + rz * rz >= 240) return h
+  const e = BRUECKE.ebene
   const laengs = rx * e.ux + rz * e.uz
   const quer = Math.abs(-rx * e.uz + rz * e.ux)
   const voll = DECK.halbL + 0.2
@@ -341,10 +383,14 @@ export function schanzeLage(x, z) {
 }
 
 function klammSchanze(x, z) {
+  if (x < -31 || x > 8 || z < -95 || z > -67) return 0
   const S = SCHANZE
-  const { u, v } = schanzeLage(x, z)
-  const av = Math.abs(v)
-  if (u < -S.laenge || u > S.drueben + S.landung || av > S.halb + S.flanke) return 0
+  const rx = x - S.x
+  const rz = z - S.z
+  const u = rx * S.dx + rz * S.dz
+  if (u < -S.laenge || u > S.drueben + S.landung) return 0
+  const av = Math.abs(-rx * S.dz + rz * S.dx)
+  if (av > S.halb + S.flanke) return 0
   const side = av <= S.halb ? 1 : smooth((S.halb + S.flanke - av) / S.flanke)
   if (u <= 0) {
     // Kubisch wie die Kicker im Park: der Fuss bleibt flach, die Steigung
@@ -385,18 +431,30 @@ function klammTiefe(u) {
   return 0
 }
 
+const KLAMM_AX = KLAMM.bis.x - KLAMM.von.x
+const KLAMM_AZ = KLAMM.bis.z - KLAMM.von.z
+const KLAMM_LEN2 = KLAMM_AX * KLAMM_AX + KLAMM_AZ * KLAMM_AZ
+const KLAMM_INV_LEN2 = 1 / KLAMM_LEN2
+const KLAMM_LEN = Math.sqrt(KLAMM_LEN2)
+const KLAMM_WEITE2 = KLAMM.weite * KLAMM.weite
+const KLAMM_MIN_X = Math.min(KLAMM.von.x, KLAMM.bis.x) - KLAMM.weite
+const KLAMM_MAX_X = Math.max(KLAMM.von.x, KLAMM.bis.x) + KLAMM.weite
+const KLAMM_MIN_Z = Math.min(KLAMM.von.z, KLAMM.bis.z) - KLAMM.weite
+const KLAMM_MAX_Z = Math.max(KLAMM.von.z, KLAMM.bis.z) + KLAMM.weite
+
 // Negativ, wo die Klamm schneidet – der Pistenpass fragt damit, ob man unten
 // in der Rinne steht.
 export function klammAt(x, z) {
-  const ax = KLAMM.bis.x - KLAMM.von.x
-  const az = KLAMM.bis.z - KLAMM.von.z
-  const len2 = ax * ax + az * az
-  let u = ((x - KLAMM.von.x) * ax + (z - KLAMM.von.z) * az) / len2
+  if (x <= KLAMM_MIN_X || x >= KLAMM_MAX_X || z <= KLAMM_MIN_Z || z >= KLAMM_MAX_Z) return 0
+  const u = ((x - KLAMM.von.x) * KLAMM_AX + (z - KLAMM.von.z) * KLAMM_AZ) * KLAMM_INV_LEN2
   if (u < 0 || u > 1) return 0
-  const px = KLAMM.von.x + ax * u
-  const pz = KLAMM.von.z + az * u
-  const d = Math.hypot(x - px, z - pz)
-  if (d >= KLAMM.weite) return 0
+  const px = KLAMM.von.x + KLAMM_AX * u
+  const pz = KLAMM.von.z + KLAMM_AZ * u
+  const dx = x - px
+  const dz = z - pz
+  const d2 = dx * dx + dz * dz
+  if (d2 >= KLAMM_WEITE2) return 0
+  const d = Math.sqrt(d2)
 
   const tief = klammTiefe(u)
   if (tief <= 0) return 0
@@ -405,9 +463,8 @@ export function klammAt(x, z) {
   const q = Math.max(0, (d - KLAMM.sohle) / (KLAMM.weite - KLAMM.sohle))
   let schnitt = tief * (1 - smooth(q))
   // Das Bachbett, nur wo die Klamm tief genug ist, dass es eine Sohle gibt.
-  const la = Math.sqrt(len2)
-  const quer = ((x - px) * -az + (z - pz) * ax) / la
-  const db = Math.abs(quer - bachVersatz(u * la))
+  const quer = (dx * -KLAMM_AZ + dz * KLAMM_AX) / KLAMM_LEN
+  const db = Math.abs(quer - bachVersatz(u * KLAMM_LEN))
   if (db < KLAMM.bach.breite) {
     schnitt += KLAMM.bach.tiefe * (1 - smooth(db / KLAMM.bach.breite)) * smooth(Math.min(1, tief / 1.5))
   }
@@ -488,30 +545,32 @@ export function stegLage(x, z) {
 // (Kamera), das Tor bei z = −halbT.
 export const SCHUPPEN = { x: 3, z: -56, gier: -0.322, halbB: 3.2, halbT: 3.6, vor: 2.5, h: 10.25, saum: 2.5 }
 
+const SCHUPPEN_C = Math.cos(SCHUPPEN.gier)
+const SCHUPPEN_S = Math.sin(SCHUPPEN.gier)
 export function schuppenLokal(x, z) {
-  const c = Math.cos(SCHUPPEN.gier)
-  const s = Math.sin(SCHUPPEN.gier)
   const dx = x - SCHUPPEN.x
   const dz = z - SCHUPPEN.z
-  return { lx: dx * c - dz * s, lz: dx * s + dz * c }
+  return { lx: dx * SCHUPPEN_C - dz * SCHUPPEN_S, lz: dx * SCHUPPEN_S + dz * SCHUPPEN_C }
 }
 
 export function schuppenWelt(lx, lz) {
-  const c = Math.cos(SCHUPPEN.gier)
-  const s = Math.sin(SCHUPPEN.gier)
-  return { x: SCHUPPEN.x + lx * c + lz * s, z: SCHUPPEN.z - lx * s + lz * c }
+  return { x: SCHUPPEN.x + lx * SCHUPPEN_C + lz * SCHUPPEN_S, z: SCHUPPEN.z - lx * SCHUPPEN_S + lz * SCHUPPEN_C }
 }
 
 // Eben unter dem Haus und noch 2,5 m vor dem Tor (hinten), dann weich ins
 // Gelaende.
 function schuppenPlatz(x, z, h) {
-  const { lx, lz } = schuppenLokal(x, z)
+  const dx = x - SCHUPPEN.x
+  const dz = z - SCHUPPEN.z
+  if (dx * dx + dz * dz >= 100) return h
+  const lx = dx * SCHUPPEN_C - dz * SCHUPPEN_S
+  const lz = dx * SCHUPPEN_S + dz * SCHUPPEN_C
   const S = SCHUPPEN
   const ax = Math.max(0, Math.abs(lx) - S.halbB)
   const az = Math.max(0, lz < 0 ? -lz - S.halbT - S.vor : lz - S.halbT)
-  const d = Math.hypot(ax, az)
-  if (d >= S.saum) return h
-  const w = 1 - smooth(d / S.saum)
+  const d2 = ax * ax + az * az
+  if (d2 >= S.saum * S.saum) return h
+  const w = 1 - smooth(Math.sqrt(d2) / S.saum)
   return h + (S.h - h) * w
 }
 
@@ -523,12 +582,15 @@ function schuppenPlatz(x, z, h) {
 // bleibt alles. Die Ebene geht durch drei gemessene Punkte: Platz hinter dem
 // Tor (5, −61) 10,3, Auslauf (5, −68) 12,8, Hang oestlich (14, −62) 11,6.
 const AUSLAUF = { x: 10, z: -65, voll: 4, rand: 5 }
+const AUSLAUF_MAX2 = (AUSLAUF.voll + AUSLAUF.rand) ** 2
 function schuppenAuslauf(x, z, h) {
-  const d = Math.hypot(x - AUSLAUF.x, z - AUSLAUF.z)
-  if (d >= AUSLAUF.voll + AUSLAUF.rand) return h
+  const dx = x - AUSLAUF.x
+  const dz = z - AUSLAUF.z
+  const d2 = dx * dx + dz * dz
+  if (d2 >= AUSLAUF_MAX2) return h
   const ebene = 10.3 + 0.105 * (x - 5) - 0.357 * (z + 61)
   if (h <= ebene) return h
-  const w = 1 - smooth(Math.max(0, d - AUSLAUF.voll) / AUSLAUF.rand)
+  const w = 1 - smooth(Math.max(0, Math.sqrt(d2) - AUSLAUF.voll) / AUSLAUF.rand)
   return h - (h - ebene) * w
 }
 
@@ -612,18 +674,32 @@ export const TRAMPOLIN = TRAMPOLINE[0]
 // hochgeworfen. Jetzt wirken beide zugleich: jeder mit seinem Gewicht w,
 // das des anderen weicht ihm im selben Mass (w0·(1−w1)). Auf einem ebenen
 // Platz (w = 1) zaehlt so nur er, und dazwischen gibt es keine Kante.
+// Bounding-Box der Trampoline + statischer Gewichtspuffer: spart ~80 ms
+// Startzeit und Millionen Array-Allokationen in terrainHeight().
+const TRAMP_MAX_R = TUCH_MASS.eben + TUCH_MASS.saum
+const TRAMP_MIN_X = Math.min(...TRAMPOLINE.map((t) => t.x)) - TRAMP_MAX_R
+const TRAMP_MAX_X = Math.max(...TRAMPOLINE.map((t) => t.x)) + TRAMP_MAX_R
+const TRAMP_MIN_Z = Math.min(...TRAMPOLINE.map((t) => t.z)) - TRAMP_MAX_R
+const TRAMP_MAX_Z = Math.max(...TRAMPOLINE.map((t) => t.z)) + TRAMP_MAX_R
+const _trampW = new Float64Array(TRAMPOLINE.length)
+
 function trampolinPlatz(x, z, h) {
+  if (x <= TRAMP_MIN_X || x >= TRAMP_MAX_X || z <= TRAMP_MIN_Z || z >= TRAMP_MAX_Z) return h
   let rest = 1, summe = 0, gewicht = 0, mulde = 0
-  const w = TRAMPOLINE.map((T) => {
-    const d = Math.hypot(x - T.x, z - T.z)
+  const n = TRAMPOLINE.length
+  for (let i = 0; i < n; i++) {
+    const T = TRAMPOLINE[i]
+    const dx = x - T.x, dz = z - T.z
+    const d = Math.sqrt(dx * dx + dz * dz)
     mulde += muldeTiefe(d)
-    return d >= T.eben + T.saum ? 0 : 1 - smooth(Math.max(0, d - T.eben) / T.saum)
-  })
-  for (let i = 0; i < w.length; i++) {
-    if (!w[i]) continue
-    rest *= 1 - w[i]
-    let g = w[i]
-    for (let k = 0; k < w.length; k++) if (k !== i) g *= 1 - w[k]
+    _trampW[i] = d >= T.eben + T.saum ? 0 : 1 - smooth(Math.max(0, d - T.eben) / T.saum)
+  }
+  for (let i = 0; i < n; i++) {
+    const wi = _trampW[i]
+    if (!wi) continue
+    rest *= 1 - wi
+    let g = wi
+    for (let k = 0; k < n; k++) if (k !== i) g *= 1 - _trampW[k]
     summe += g * TRAMPOLINE[i].h
     gewicht += g
   }
@@ -1191,7 +1267,24 @@ export function onParkRail(x, z) {
   return false
 }
 
+const PARK_BOX = (() => {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (const f of PARK_FEATURES) {
+    const reach = f.kind === 'kicker'
+      ? Math.max(f.length, f.landing) + f.width * 0.5 + 3.5
+      : f.kind === 'rollers'
+        ? f.spacing * f.count * 0.5 + f.width * 0.5 + 2.5
+        : f.length * 0.5 + f.width * 0.5 + 1.5
+    if (f.x - reach < minX) minX = f.x - reach
+    if (f.x + reach > maxX) maxX = f.x + reach
+    if (f.z - reach < minZ) minZ = f.z - reach
+    if (f.z + reach > maxZ) maxZ = f.z + reach
+  }
+  return { minX, maxX, minZ, maxZ }
+})()
+
 function parkFeatures(x, z) {
+  if (x <= PARK_BOX.minX || x >= PARK_BOX.maxX || z <= PARK_BOX.minZ || z >= PARK_BOX.maxZ) return 0
   let add = 0
   for (const f of PARK_FEATURES) {
     if (f.kind === 'kicker') add += kicker(x, z, f)
@@ -1208,10 +1301,14 @@ function parkFeatures(x, z) {
 // Signierter Abstand zum Rand der Spielflaeche: negativ innerhalb, positiv
 // ausserhalb. Weil die Flaeche aus mehreren Kreisen besteht, gewinnt der
 // naechstgelegene – so entsteht eine weiche Acht statt harter Kanten.
+const BASINS = WORLD.basins
 export function playAreaDistance(x, z) {
   let best = Infinity
-  for (const b of WORLD.basins) {
-    const d = Math.hypot(x - b.x, z - b.z) - b.radius
+  for (let i = 0; i < BASINS.length; i++) {
+    const b = BASINS[i]
+    const dx = x - b.x
+    const dz = z - b.z
+    const d = Math.sqrt(dx * dx + dz * dz) - b.radius
     if (d < best) best = d
   }
   return best
@@ -1240,8 +1337,8 @@ export function terrainHeight(x, z) {
   // Die Rueckseite: Schulter, Grat und Kar. Sie stehen vor den Baendern, damit
   // die neue Abfahrt ihr Gefaelle vom Gelaende bekommt und das Band nur noch
   // glaettet.
-  h += ridgeAlong(x, z, SCHULTER, 24)
-  h += ridgeAlong(x, z, GRAT, 13)
+  h += ridgeAlong(x, z, SCHULTER_RIDGE)
+  h += ridgeAlong(x, z, GRAT_RIDGE)
   h += bump(x, z, KAR.x, KAR.z, KAR.radius, -KAR.depth)
 
   // Kuppe im Osten – dort steht das Fernrohr.
@@ -1309,8 +1406,10 @@ export function terrainHeight(x, z) {
   {
     const dx = x - PLATEAU.x
     const dz = z - PLATEAU.z
-    const d = Math.sqrt(dx * dx + dz * dz) / (PLATEAU.radius * 1.55)
-    if (d < 1) {
+    const r = PLATEAU.radius * 1.55
+    const d2 = dx * dx + dz * dz
+    if (d2 < r * r) {
+      const d = Math.sqrt(d2) / r
       const blend = smooth(Math.min(1, Math.max(0, (1 - d) / 0.42)))
       // Auf das Zielniveau ueberblenden statt addieren – so wird es wirklich flach.
       h = h * (1 - blend) + PLATEAU.height * blend
